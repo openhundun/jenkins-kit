@@ -1,0 +1,50 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "jenkins-web.fullname" . }}
+  labels:
+    {{- include "jenkins-web.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "jenkins-web.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "jenkins-web.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: jenkins-web
+          image: {{ include "jenkins-web.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: CONFIG_JSON
+              value: {{ include "jenkins-web.config" . | quote }}
+          ports:
+            - name: web
+              containerPort: 80
+{{- if .Values.envoy.enabled }}
+        - name: envoy
+          image: {{ include "jenkins-web.envoyImage" . }}
+          imagePullPolicy: {{ .Values.envoy.image.pullPolicy }}
+          args:
+            - -c
+            - /etc/envoy/envoy.yaml
+          ports:
+            - name: envoy
+              containerPort: {{ .Values.envoy.service.port | int }}
+          volumeMounts:
+            - name: envoy-config
+              mountPath: /etc/envoy/envoy.yaml
+              subPath: envoy.yaml
+              readOnly: true
+      volumes:
+        - name: envoy-config
+          configMap:
+            name: {{ include "jenkins-web.envoyFullname" . }}
+{{- end }}

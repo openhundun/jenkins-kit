@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "historyDepthByJob": {
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 1000
+      },
+      "type": "object"
+    },
+    "key": {
+      "type": "string"
+    },
+    "parsers": {
+      "items": {
+        "properties": {
+          "display": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "field": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          },
+          "mapping": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": {
+            "enum": ["parameter", "log"],
+            "type": "string"
+          }
+        },
+        "required": ["field", "job", "mapping", "type"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "proxyUrl": {
+      "type": ["string", "null"]
+    },
+    "url": {
+      "type": "string"
+    },
+    "user": {
+      "type": "string"
+    }
+  }
+}

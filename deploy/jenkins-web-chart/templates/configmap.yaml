@@ -1,0 +1,157 @@
+{{- if .Values.envoy.enabled }}
+{{- $config := include "jenkins-web.config" . | fromJson }}
+{{- $upstreamUrl := urlParse ($config.url | default "") }}
+{{- $proxyUrl := urlParse ($config.proxyUrl | default "") }}
+{{- $scheme := lower ($upstreamUrl.scheme | default "http") }}
+{{- $hostPort := $upstreamUrl.host | default "" }}
+{{- $upstreamHost := $hostPort }}
+{{- $upstreamPort := ternary 443 80 (eq $scheme "https") }}
+{{- if hasPrefix "[" $hostPort }}
+{{- $hostPartList := splitList "]" $hostPort }}
+{{- $upstreamHost = trimPrefix "[" (first $hostPartList) }}
+{{- $portPart := trimPrefix ":" (last $hostPartList) }}
+{{- if $portPart }}
+{{- $upstreamPort = $portPart | int }}
+{{- end }}
+{{- else if contains ":" $hostPort }}
+{{- $hostPartList := splitList ":" $hostPort }}
+{{- $upstreamHost = join ":" (initial $hostPartList) }}
+{{- $portPart := last $hostPartList }}
+{{- if $portPart }}
+{{- $upstreamPort = $portPart | int }}
+{{- end }}
+{{- end }}
+{{- $upstreamIsIpv6 := contains ":" $upstreamHost }}
+{{- $upstreamIsIpv4 := regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" $upstreamHost }}
+{{- $upstreamIsIp := or $upstreamIsIpv6 $upstreamIsIpv4 }}
+{{- $contextPath := trimSuffix "/" ($upstreamUrl.path | default "/") }}
+{{- if eq $contextPath "" }}
+{{- $contextPath = "/" }}
+{{- else if not (hasPrefix "/" $contextPath) }}
+{{- $contextPath = printf "/%s" $contextPath }}
+{{- end }}
+{{- $contextPrefix := $contextPath }}
+{{- if ne $contextPath "/" }}
+{{- $contextPrefix = printf "%s/" $contextPath }}
+{{- end }}
+{{- $proxyPath := trimSuffix "/" ($proxyUrl.path | default "/") }}
+{{- if eq $proxyPath "" }}
+{{- $proxyPath = "/" }}
+{{- else if not (hasPrefix "/" $proxyPath) }}
+{{- $proxyPath = printf "/%s" $proxyPath }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "jenkins-web.envoyFullname" . }}
+  labels:
+    {{- include "jenkins-web.labels" . | nindent 4 }}
+data:
+  envoy.yaml: |
+    admin:
+      address:
+        socket_address:
+          address: 127.0.0.1
+          port_value: 9901
+    static_resources:
+      listeners:
+        - name: main
+          address:
+            socket_address:
+              address: 0.0.0.0
+              port_value: {{ .Values.envoy.service.port | int }}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: jenkins-web
+                    stream_idle_timeout: 0s
+                    route_config:
+                      name: panel
+                      virtual_hosts:
+                        - name: all
+                          domains:
+                            - "*"
+                          typed_per_filter_config:
+                            envoy.filters.http.cors:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy
+                              allow_origin_string_match:
+                                - exact: "*"
+                              allow_methods: GET,POST,OPTIONS
+                              allow_headers: authorization,content-type
+                              expose_headers: x-text-size,x-more-data,location
+                          routes:
+{{- if eq $proxyPath "/" }}
+                            - match:
+                                prefix: "/"
+                              route:
+                                cluster: jenkins
+                                prefix_rewrite: {{ $contextPrefix | quote }}
+                                host_rewrite_literal: {{ $hostPort | quote }}
+                                timeout: 0s
+{{- else }}
+                            - match:
+                                path: {{ $proxyPath | quote }}
+                              route:
+                                cluster: jenkins
+                                prefix_rewrite: {{ $contextPrefix | quote }}
+                                host_rewrite_literal: {{ $hostPort | quote }}
+                                timeout: 0s
+                            - match:
+                                prefix: {{ printf "%s/" $proxyPath | quote }}
+                              route:
+                                cluster: jenkins
+                                prefix_rewrite: {{ $contextPrefix | quote }}
+                                host_rewrite_literal: {{ $hostPort | quote }}
+                                timeout: 0s
+{{- end }}
+                            - match:
+                                prefix: "/"
+                              route:
+                                cluster: web
+                                timeout: 0s
+                    http_filters:
+                      - name: envoy.filters.http.cors
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.Cors
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+      clusters:
+        - name: jenkins
+          connect_timeout: 5s
+          type: STRICT_DNS
+          load_assignment:
+            cluster_name: jenkins
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: {{ $upstreamHost | quote }}
+                          port_value: {{ $upstreamPort }}
+{{- if eq $scheme "https" }}
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+{{- if not $upstreamIsIp }}
+              sni: {{ $upstreamHost | quote }}
+{{- end }}
+              common_tls_context: {}
+{{- end }}
+        - name: web
+          connect_timeout: 5s
+          type: STATIC
+          load_assignment:
+            cluster_name: web
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: 127.0.0.1
+                          port_value: 80
+{{- end }}

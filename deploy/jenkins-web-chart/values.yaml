@@ -1,0 +1,27 @@
+config:
+  historyDepthByJob: {}
+  key: ""
+  parsers: []
+  url: ""
+  user: ""
+  proxyUrl: ""
+envoy:
+  enabled: false
+  image:
+    pullPolicy: IfNotPresent
+    registry: docker.io
+    repository: envoyproxy/envoy
+    tag: contrib-distroless-dev
+  service:
+    nodePort: ""
+    port: 8080
+    type: ClusterIP
+image:
+  pullPolicy: IfNotPresent
+  registry: ghcr.io
+  repository: openhundun/jenkins-web
+  tag: 0.0.1
+service:
+  nodePort: ""
+  port: 80
+  type: ClusterIP
